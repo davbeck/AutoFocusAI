@@ -95,7 +95,11 @@ public actor ShotTracker {
 		)
 	}
 
-	func framingOrigin(for subjectCenter: CGPoint, relativeTo origin: CGPoint) -> CGPoint {
+	func framingOrigin(
+		for subjectCenter: CGPoint,
+		relativeTo origin: CGPoint,
+		recenterHorizontally: Bool = true,
+	) -> CGPoint {
 		let currentTargetX = origin.x + targetOutput.width * Self.targetAnchor.x
 		let currentTargetY = origin.y + targetOutput.height * Self.targetAnchor.y
 		let deadZoneHalfWidth = targetOutput.width * horizontalDeadZoneHalfWidthFactor
@@ -108,10 +112,12 @@ public actor ShotTracker {
 			halfWidth: targetOutput.height * verticalDeadZoneHalfHeightFactor,
 		)
 
-		// Leave room for subsequent movement after a pan, instead of parking
-		// the speaker on the boundary of the horizontal dead zone.
+		// Recenter sustained pans to leave room for subsequent movement.
+		// Brief excursions can use just the dead-zone overflow.
 		return clampedOrigin(CGPoint(
-			x: horizontalOverflow == 0 ? origin.x : subjectCenter.x - targetOutput.width * Self.targetAnchor.x,
+			x: recenterHorizontally && horizontalOverflow != 0
+				? subjectCenter.x - targetOutput.width * Self.targetAnchor.x
+				: origin.x + horizontalOverflow,
 			y: origin.y + verticalOverflow,
 		))
 	}

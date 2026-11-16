@@ -414,6 +414,7 @@ public struct VideoReframer {
 	private static let poseDetectionWeight = 0.7
 	private static let shotTrackingWeight = 0.25
 	private static let maximumContinuityMissCount = 3
+	private static let transientMovementReturnDuration = 2.0
 	// Keep preview ramp counts bounded on very long timelines without changing
 	// export quality, which still uses the full analysis.
 	private static let maximumPreviewShotStateCount = 6000
@@ -975,7 +976,10 @@ public struct VideoReframer {
 			{
 				let nextOrigin = await tracker.framingOrigin(for: nextCenter, relativeTo: plannedOrigin)
 				let continuation = nextOrigin - endOrigin
-				guard continuation.length > continuationThreshold,
+				// A long detection gap does not establish a continuing walk.
+				// Require the same minimum travel per second as well as distance.
+				let elapsed = (motionFrames[endIndex + 1].presentationTime - motionFrames[endIndex].presentationTime).seconds
+				guard continuation.length > continuationThreshold * max(1, elapsed),
 				      continuation.dot(initialMovement) > 0
 				else {
 					break
@@ -997,6 +1001,26 @@ public struct VideoReframer {
 				)
 			} else {
 				motionFrames[endIndex].presentationTime
+			}
+
+			// Brief sideways excursions can use the room already in the crop.
+			// If the speaker returns to the old composition, move only enough
+			// to keep the excursion in its dead zone, avoiding a mirrored pan
+			// out and back. Sustained walks still finish centered.
+			if endOrigin.x != plannedOrigin.x {
+				for frame in motionFrames[(endIndex + 1)...] {
+					guard (frame.presentationTime - motionFrames[endIndex].presentationTime).seconds <= transientMovementReturnDuration else { break }
+					let returnOrigin = await tracker.framingOrigin(for: frame.value!, relativeTo: plannedOrigin)
+					if returnOrigin.x == plannedOrigin.x {
+						let excursionOrigin = await tracker.framingOrigin(
+							for: motionFrames[endIndex].value!,
+							relativeTo: plannedOrigin,
+							recenterHorizontally: false,
+						)
+						endOrigin.x = excursionOrigin.x
+						break
+					}
+				}
 			}
 
 			// Preserve changes in walking speed within a continuous pan. One
