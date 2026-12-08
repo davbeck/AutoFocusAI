@@ -988,20 +988,17 @@ public struct VideoReframer {
 				endOrigin = nextOrigin
 			}
 
-			let endTime = if endIndex > 0 {
-				try await cropAnimationEndTime(
-					from: motionFrames[endIndex - 1],
-					to: motionFrames[endIndex],
-					framingOrigin: plannedOrigin,
-					endOrigin: endOrigin,
-					tracker: tracker,
-					precision: precision,
-					continuationThreshold: continuationThreshold,
-					subjectCenterProvider: subjectCenterProvider,
-				)
-			} else {
-				motionFrames[endIndex].presentationTime
-			}
+			let end = try await cropAnimationEnd(
+				from: motionFrames[endIndex - 1],
+				to: motionFrames[endIndex],
+				framingOrigin: plannedOrigin,
+				endOrigin: endOrigin,
+				tracker: tracker,
+				precision: precision,
+				continuationThreshold: continuationThreshold,
+				subjectCenterProvider: subjectCenterProvider,
+			)
+			let endTime = end.presentationTime
 
 			// Brief sideways excursions can use the room already in the crop.
 			// If the speaker returns to the old composition, move only enough
@@ -1026,14 +1023,18 @@ public struct VideoReframer {
 			// Preserve changes in walking speed within a continuous pan. One
 			// average velocity across a fast departure and slow continuation
 			// can leave the crop behind the speaker even at observed timestamps.
-			let horizontalSubjectMovement = motionFrames[endIndex].value!.x - startCenter.x
+			// Use the observation at the refined stop. At a source edge the
+			// crop can arrive while the speaker is still walking.
+			let horizontalSubjectMovement = end.value!.x - startCenter.x
 			var segmentTime = startTime
 			var segmentOrigin = plannedOrigin
 			for frame in motionFrames[(startIndex + 1) ..< endIndex]
 				where endOrigin.x != plannedOrigin.x && frame.presentationTime > startTime && frame.presentationTime < endTime
 			{
-				let horizontalProgress = min(1, max(0, (frame.value!.x - startCenter.x) / horizontalSubjectMovement))
 				let verticalProgress = (frame.presentationTime - startTime).seconds / (endTime - startTime).seconds
+				let horizontalProgress = horizontalSubjectMovement == 0
+					? verticalProgress
+					: min(1, max(0, (frame.value!.x - startCenter.x) / horizontalSubjectMovement))
 				let origin = CGPoint(
 					x: plannedOrigin.x + (endOrigin.x - plannedOrigin.x) * horizontalProgress,
 					y: plannedOrigin.y + (endOrigin.y - plannedOrigin.y) * verticalProgress,
@@ -1116,7 +1117,7 @@ public struct VideoReframer {
 		return lowerBound
 	}
 
-	private static func cropAnimationEndTime(
+	private static func cropAnimationEnd(
 		from startFrame: FrameData<CGPoint?>,
 		to endFrame: FrameData<CGPoint?>,
 		framingOrigin: CGPoint,
@@ -1125,21 +1126,21 @@ public struct VideoReframer {
 		precision: CMTime,
 		continuationThreshold: CGFloat,
 		subjectCenterProvider: SubjectCenterProvider?,
-	) async throws -> CMTime {
+	) async throws -> FrameData<CGPoint?> {
 		guard
 			let startCenter = startFrame.value,
 			let endCenter = endFrame.value,
 			endFrame.presentationTime > startFrame.presentationTime,
 			let subjectCenterProvider
 		else {
-			return endFrame.presentationTime
+			return endFrame
 		}
 
 		var lowerBound = startFrame.presentationTime
-		var upperBound = endFrame.presentationTime
+		var upperBound = endFrame
 		let precisionSeconds = max(precision.seconds, 1.0 / 60.0)
-		while (upperBound - lowerBound).seconds > precisionSeconds {
-			let midpoint = lowerBound + CMTimeMultiplyByFloat64(upperBound - lowerBound, multiplier: 0.5)
+		while (upperBound.presentationTime - lowerBound).seconds > precisionSeconds {
+			let midpoint = lowerBound + CMTimeMultiplyByFloat64(upperBound.presentationTime - lowerBound, multiplier: 0.5)
 			let progress = CGFloat(
 				(midpoint - startFrame.presentationTime).seconds
 					/ (endFrame.presentationTime - startFrame.presentationTime).seconds,
@@ -1154,7 +1155,7 @@ public struct VideoReframer {
 			}
 			let origin = await tracker.framingOrigin(for: center, relativeTo: framingOrigin)
 			if (origin - endOrigin).length <= continuationThreshold {
-				upperBound = midpoint
+				upperBound = FrameData(presentationTime: midpoint, value: center)
 			} else {
 				lowerBound = midpoint
 			}

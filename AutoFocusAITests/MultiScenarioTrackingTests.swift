@@ -23,6 +23,24 @@ struct MultiScenarioTrackingTests {
 		}
 	}
 
+	@Test(arguments: [false, true], [CGSize(width: 1920, height: 1080), CGSize(width: 1080, height: 1920)])
+	func steadyWalkToSourceEdgeDoesNotAccelerateAtTheBoundary(mirrored: Bool, outputSize: CGSize) async throws {
+		let lastCenter = 3840 - outputSize.width / 2
+		// The last observation lies well past the point where the crop stops.
+		// Refinement locates that stop early in the final sample interval.
+		let xs = [-850.0, -450, -50, 350].map { offset in
+			let x = lastCenter + offset
+			return mirrored ? 3840 - x : x
+		}
+		let states = try await track(xs: xs, outputSize: outputSize)
+		let edgeOrigin = mirrored ? 0 : 3840 - outputSize.width
+		#expect(states.last?.value.bounds.minX == edgeOrigin)
+		for (previous, next) in zip(states, states.dropFirst()) {
+			// Walking speed is 400 px/s (50 px per tracking interval).
+			#expect(abs(next.value.bounds.minX - previous.value.bounds.minX) < 75)
+		}
+	}
+
 	@Test(arguments: [CGSize(width: 1920, height: 1080), CGSize(width: 1080, height: 1920)])
 	func walkReversalAndHeadDipsStayWithinNativeCrop(outputSize: CGSize) async throws {
 		let states = try await track(
