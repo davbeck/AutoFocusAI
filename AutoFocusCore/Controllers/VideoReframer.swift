@@ -815,16 +815,18 @@ public struct VideoReframer {
 		subjectCenterProvider: SubjectCenterProvider? = nil,
 	) async throws -> [FrameData<ShotState>] {
 		var subjectFrames: [FrameData<CGPoint?>] = []
+		var torsoWidths: [CGFloat] = []
 		for frame in selectedPoseFrames {
-			await subjectFrames.append(FrameData(
-				presentationTime: frame.presentationTime,
-				value: tracker.subjectCenter(for: frame.value),
-			))
+			let composition = frame.value.map { ShotTracker.composition(for: $0, sourceSize: tracker.sourceSize) }
+			if let width = composition?.torsoWidth, width > 0 { torsoWidths.append(width) }
+			subjectFrames.append(FrameData(presentationTime: frame.presentationTime, value: composition?.anchor))
 		}
+		torsoWidths.sort()
 		return try await trackSubjectCenters(
 			subjectFrames,
 			tracker: tracker,
 			trackingInterval: trackingInterval,
+			torsoWidth: torsoWidths.isEmpty ? 0 : torsoWidths[torsoWidths.count / 2],
 			subjectCenterProvider: subjectCenterProvider,
 		)
 	}
@@ -833,6 +835,7 @@ public struct VideoReframer {
 		_ subjectFrames: [FrameData<CGPoint?>],
 		tracker: ShotTracker,
 		trackingInterval: CMTime,
+		torsoWidth: CGFloat = 0,
 		subjectCenterProvider: SubjectCenterProvider? = nil,
 	) async throws -> [FrameData<ShotState>] {
 		guard let firstFrame = subjectFrames.first else { return [] }
@@ -884,7 +887,8 @@ public struct VideoReframer {
 			}
 		}
 
-		return shotStates
+		return CameraPathSmoothing(states: shotStates, observations: subjectFrames, tracker: tracker)
+			.refinedStates(torsoWidth: torsoWidth)
 	}
 
 	static func cropMotionPlan(

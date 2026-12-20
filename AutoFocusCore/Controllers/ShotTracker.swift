@@ -168,6 +168,10 @@ public actor ShotTracker {
 	}
 
 	static func compositionAnchor(for pose: HumanBodyPoseObservation, sourceSize: CGSize) -> CGPoint? {
+		composition(for: pose, sourceSize: sourceSize).anchor
+	}
+
+	static func composition(for pose: HumanBodyPoseObservation, sourceSize: CGSize) -> (anchor: CGPoint?, torsoWidth: CGFloat) {
 		let facePoints = pose.allJoints(in: .face).values
 			.filter { $0.confidence > 0.1 }
 			.map { $0.location.toImageCoordinates(sourceSize, origin: .lowerLeft) }
@@ -175,7 +179,7 @@ public actor ShotTracker {
 			.filter { $0.confidence > 0.1 }
 			.map { $0.location.toImageCoordinates(sourceSize, origin: .lowerLeft) }
 
-		return Self.compositionAnchor(facePoints: facePoints, torsoPoints: torsoPoints)
+		return composition(facePoints: facePoints, torsoPoints: torsoPoints)
 	}
 
 	func track(subjectCenter: CGPoint?, at compositionTime: CMTime, framingOrigin: CGPoint? = nil) -> ShotState {
@@ -234,19 +238,19 @@ public actor ShotTracker {
 		facePoints: [CGPoint],
 		torsoPoints: [CGPoint],
 	) -> CGPoint? {
+		composition(facePoints: facePoints, torsoPoints: torsoPoints).anchor
+	}
+
+	private static func composition(
+		facePoints: [CGPoint],
+		torsoPoints: [CGPoint],
+	) -> (anchor: CGPoint?, torsoWidth: CGFloat) {
 		let faceBounds = facePoints.isEmpty ? nil : CGRect.boundingRect(of: facePoints)
 		let torsoBounds = torsoPoints.isEmpty ? nil : CGRect.boundingRect(of: torsoPoints)
-
-		switch (faceBounds, torsoBounds) {
-		case let (faceBounds?, torsoBounds?):
-			return CGPoint(x: torsoBounds.midX, y: faceBounds.midY)
-		case let (faceBounds?, nil):
-			return CGPoint(x: faceBounds.midX, y: faceBounds.midY)
-		case let (nil, torsoBounds?):
-			return CGPoint(x: torsoBounds.midX, y: torsoBounds.midY)
-		case (nil, nil):
-			return nil
-		}
+		guard let x = (torsoBounds ?? faceBounds)?.midX,
+		      let y = (faceBounds ?? torsoBounds)?.midY
+		else { return (nil, 0) }
+		return (CGPoint(x: x, y: y), torsoBounds?.width ?? 0)
 	}
 
 	static func springStep(
